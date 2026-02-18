@@ -1,0 +1,9 @@
+function on_message(self, message_id, message, sender)
+	if message_id == hash("knock") then
+		sound.play("#knock")
+	elseif message_id == hash("mute") then
+		sound.set_group_gain("master", 0)
+	elseif message_id == hash("unmute") then
+		sound.set_group_gain("master", 1)
+	end
+end

@@ -1,0 +1,189 @@
+local STATE_START = 1
+local STATE_PLAYING = 2
+local STATE_PAUSED = 3
+local STATE_AD = 4
+
+local SAVE_FILE = "muyu_save"
+
+local function save_merit(self)
+	local ok, err = pcall(function()
+		sys.save(sys.get_save_file(SAVE_FILE, "data"), { merit = self.merit })
+	end)
+end
+
+local function load_merit()
+	local ok, data = pcall(function()
+		return sys.load(sys.get_save_file(SAVE_FILE, "data"))
+	end)
+	if ok and data and data.merit then
+		return data.merit
+	end
+	return 0
+end
+
+local function set_pause_visible(visible)
+	gui.set_enabled(gui.get_node("pause_overlay"), visible)
+end
+
+local function set_start_visible(visible)
+	gui.set_enabled(gui.get_node("start_text"), visible)
+end
+
+local function set_pause_btn_visible(visible)
+	gui.set_enabled(gui.get_node("pause_btn"), visible)
+end
+
+local function set_reward_btn_visible(visible)
+	gui.set_enabled(gui.get_node("reward_btn"), visible)
+end
+
+local function tap_muyu(self)
+	self.merit = self.merit + 1
+
+	-- Update merit display
+	gui.set_text(gui.get_node("merit_value"), tostring(self.merit))
+
+	-- Play wooden fish knock sound
+	msg.post("/muyu#script", "knock")
+
+	-- Animate muyu (press down then bounce back)
+	local muyu = gui.get_node("muyu")
+	gui.cancel_animation(muyu, "scale.x")
+	gui.cancel_animation(muyu, "scale.y")
+	gui.set_scale(muyu, vmath.vector3(0.30, 0.30, 1))
+	gui.animate(muyu, "scale.x", 0.35, gui.EASING_OUTBACK, 0.3)
+	gui.animate(muyu, "scale.y", 0.35, gui.EASING_OUTBACK, 0.3)
+
+	-- Animate +1 text floating up and fading out
+	local plus = gui.get_node("plus_one")
+	gui.cancel_animation(plus, "position.y")
+	gui.cancel_animation(plus, "color.w")
+	gui.set_position(plus, vmath.vector3(480, 370, 0))
+	gui.set_color(plus, vmath.vector4(1, 0.84, 0, 1))
+	gui.animate(plus, "position.y", 440, gui.EASING_OUTQUAD, 0.8)
+	gui.animate(plus, "color.w", 0, gui.EASING_OUTQUAD, 0.8)
+
+	-- Auto-save every 10 taps
+	if self.merit % 10 == 0 then
+		save_merit(self)
+	end
+end
+
+local function pause_game(self)
+	self.state = STATE_PAUSED
+	poki_sdk.gameplay_stop()
+	set_pause_visible(true)
+	set_pause_btn_visible(false)
+end
+
+local function resume_game(self)
+	self.state = STATE_AD
+	set_pause_visible(false)
+	-- Mute audio during ad
+	msg.post("/muyu#script", "mute")
+	poki_sdk.commercial_break(function(self)
+		-- Ad finished, resume
+		msg.post("/muyu#script", "unmute")
+		poki_sdk.gameplay_start()
+		self.state = STATE_PLAYING
+		set_pause_btn_visible(true)
+		set_reward_btn_visible(true)
+	end)
+end
+
+local function watch_reward_ad(self)
+	self.state = STATE_AD
+	poki_sdk.gameplay_stop()
+	msg.post("/muyu#script", "mute")
+	set_pause_btn_visible(false)
+	set_reward_btn_visible(false)
+	poki_sdk.rewarded_break(function(self, success)
+		msg.post("/muyu#script", "unmute")
+		if success then
+			self.merit = self.merit + 100
+			gui.set_text(gui.get_node("merit_value"), tostring(self.merit))
+			save_merit(self)
+		end
+		poki_sdk.gameplay_start()
+		self.state = STATE_PLAYING
+		set_pause_btn_visible(true)
+		set_reward_btn_visible(true)
+	end)
+end
+
+function init(self)
+	self.merit = load_merit()
+	self.state = STATE_START
+
+	-- Show loaded merit
+	gui.set_text(gui.get_node("merit_value"), tostring(self.merit))
+
+	-- Initial UI state
+	set_pause_visible(false)
+	set_start_visible(true)
+	set_pause_btn_visible(false)
+	set_reward_btn_visible(false)
+
+	msg.post(".", "acquire_input_focus")
+end
+
+function final(self)
+	save_merit(self)
+end
+
+function on_input(self, action_id, action)
+	if not action then return end
+
+	-- ESC key: toggle pause
+	if action_id == hash("pause") and action.pressed then
+		if self.state == STATE_PLAYING then
+			pause_game(self)
+			return true
+		elseif self.state == STATE_PAUSED then
+			resume_game(self)
+			return true
+		end
+	end
+
+	-- Touch/click
+	if action_id == hash("touch") and action.pressed then
+		if self.state == STATE_START then
+			-- First interaction: start gameplay
+			set_start_visible(false)
+			poki_sdk.gameplay_start()
+			self.state = STATE_PLAYING
+			set_pause_btn_visible(true)
+			set_reward_btn_visible(true)
+			-- Also count this tap if it hit the muyu
+			local muyu = gui.get_node("muyu")
+			if gui.pick_node(muyu, action.x, action.y) then
+				tap_muyu(self)
+			end
+			return true
+
+		elseif self.state == STATE_PLAYING then
+			-- Check pause button first
+			local pause_btn = gui.get_node("pause_btn")
+			if gui.pick_node(pause_btn, action.x, action.y) then
+				pause_game(self)
+				return true
+			end
+			-- Check reward button
+			local reward_btn = gui.get_node("reward_btn")
+			if gui.pick_node(reward_btn, action.x, action.y) then
+				watch_reward_ad(self)
+				return true
+			end
+			-- Check muyu tap
+			local muyu = gui.get_node("muyu")
+			if gui.pick_node(muyu, action.x, action.y) then
+				tap_muyu(self)
+			end
+			return true
+
+		elseif self.state == STATE_PAUSED then
+			resume_game(self)
+			return true
+		end
+	end
+end

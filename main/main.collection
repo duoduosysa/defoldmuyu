@@ -1,0 +1,27 @@
+name: "main"
+scale_along_z: 0
+embedded_instances {
+  id: "muyu"
+  data: "components {\n"
+  "  id: \"script\"\n"
+  "  component: \"/main/muyu.script\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"knock\"\n"
+  "  type: \"sound\"\n"
+  "  data: \"sound: \\\"/assets/sounds/mokugyo.wav\\\"\\n"
+  "looping: 0\\n"
+  "group: \\\"master\\\"\\n"
+  "gain: 1.0\\n"
+  "\"\n"
+  "}\n"
+  ""
+}
+embedded_instances {
+  id: "ui"
+  data: "components {\n"
+  "  id: \"gui\"\n"
+  "  component: \"/main/muyu.gui\"\n"
+  "}\n"
+  ""
+}
